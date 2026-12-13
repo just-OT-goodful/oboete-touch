@@ -54,6 +54,9 @@ button.stop[aria-pressed="true"]{border-color:var(--accent);box-shadow:var(--sha
 .solo-h{display:flex;align-items:center;gap:14px;min-width:0}
 .solo-t{display:flex;flex-direction:column;align-items:flex-start;gap:4px;min-width:0}
 .solo-t h2{font-size:1.5rem}
+.lvadj{display:flex;align-items:center;gap:8px}
+.lvbtn{min-height:36px;min-width:36px;padding:0;border-radius:999px;border:2px solid var(--line);background:var(--surface);color:var(--ink);font-family:var(--f-display);font-weight:900;font-size:1.2rem;line-height:1}
+.lvbtn:disabled{opacity:.35;cursor:default}
 .ibadge.sm{width:76px;height:76px;flex:none;animation:none}
 .ibadge.sm svg{width:56px;height:46px}
 .solo p{color:var(--muted)}
@@ -440,11 +443,17 @@ html{-webkit-text-size-adjust:100%;touch-action:manipulation}
     <p class="note">タイルを押すと、その課題だけを練習できます。下の「トレーニング開始」は、課題を日替わりで組み合わせて出します。</p>
     <div class="route" id="route"></div>
     <div class="solo" id="solo" hidden>
-      <div class="solo-h"><div class="ibadge sm" id="soloBadge"></div><div class="solo-t"><span class="label" id="soloTrain"></span><h2 id="soloTitle"></h2><span class="pill" id="soloLv"></span></div></div>
+      <div class="solo-h"><div class="ibadge sm" id="soloBadge"></div><div class="solo-t"><span class="label" id="soloTrain"></span><h2 id="soloTitle"></h2>
+        <div class="lvadj" role="group" aria-label="レベルの手動調整">
+          <button class="lvbtn" type="button" id="soloLvDown" aria-label="レベルを下げる">－</button>
+          <span class="pill" id="soloLv"></span>
+          <button class="lvbtn" type="button" id="soloLvUp" aria-label="レベルを上げる">＋</button>
+        </div>
+      </div></div>
       <p id="soloRule"></p>
       <div class="startrow">
         <div class="seg" role="group" aria-label="練習の長さ" id="soloSeg">
-          <button data-len="1">1ラウンド</button><button data-len="3">3分</button><button data-len="5">5分</button>
+          <button type="button" data-len="1">1ラウンド</button><button type="button" data-len="3">3分</button><button type="button" data-len="5">5分</button>
         </div>
         <button class="btn big" id="soloStart">この課題を始める</button>
         <button class="ghost" id="soloClose">閉じる</button>
@@ -474,7 +483,7 @@ html{-webkit-text-size-adjust:100%;touch-action:manipulation}
     <button class="btn sub" id="toRecords">記録</button>
     <button class="btn sub" id="toAbout">指導者向けの解説</button>
   </div>
-  <p class="ver">バージョン 1.6（2026年10月19日）</p>
+  <p class="ver">バージョン 1.7（2026年12月13日）</p>
 </section>
 
 <!-- ================= PLAY ================= -->
@@ -1431,12 +1440,22 @@ $('#startBtn').onclick=()=>play();$('#again').onclick=()=>play(lastPlay);
 let soloSel=null;
 function renderSolo(){
   const box=$('#solo');box.hidden=!soloSel;if(!soloSel)return;
-  const g=soloSel,len=settings.soloLen||1;
+  const g=soloSel,len=settings.soloLen||1,key=lvKey(g),range=KEYS[key],min=range[1],max=range[2];
   $('#soloBadge').className='ibadge sm '+g;$('#soloBadge').innerHTML=ICON[g];
-  $('#soloTrain').textContent=TRAIN[g];$('#soloTitle').textContent=TITLE[g];$('#soloLv').textContent=levelText(g);
-  $('#soloRule').innerHTML=RULE[g]();
+  $('#soloTrain').textContent=TRAIN[g];$('#soloTitle').textContent=TITLE[g];$('#soloLv').textContent='Lv '+lvLabel(g);
+  $('#soloLvDown').disabled=levels[key]<=min;$('#soloLvUp').disabled=levels[key]>=max;
+  $('#soloRule').innerHTML=RULE[g]()+`<br><span class="note">${levelText(g)}。＋／－でレベルを手動調整できます。</span>`;
   $$('#soloSeg button').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.len===len));
 }
+function adjustSoloLevel(delta){
+  if(!soloSel)return;
+  const g=soloSel,key=lvKey(g),range=KEYS[key],min=range[1],max=range[2];
+  const next=Math.max(min,Math.min(max,levels[key]+delta));
+  if(next===levels[key])return;
+  levels[key]=next;save();tone(delta>0?880:520,.1,0,'sine',.12);renderHome();
+}
+$('#soloLvDown').onclick=()=>adjustSoloLevel(-1);
+$('#soloLvUp').onclick=()=>adjustSoloLevel(1);
 $('#route').addEventListener('click',e=>{
   const b=e.target.closest('[data-solo]');if(!b)return;
   soloSel=soloSel===b.dataset.solo?null:b.dataset.solo;tone(660,.08,0,'sine',.06);renderHome();
@@ -1462,13 +1481,13 @@ function renderUsers(){
   $('#ulist').innerHTML=users.map(u=>{
     const isCur=u.id===cur;let body;
     if(uEdit===u.id)body=`<form data-id="${u.id}"><input type="text" id="ren-${u.id}" value="${esc(u.name)}" maxlength="20" aria-label="新しい名前"><div class="acts"><button class="btn" type="submit">保存</button><button class="btn sub" type="button" data-cancel>やめる</button></div></form>`;
-    else if(uDel===u.id)body=`<p>${esc(u.name)} のレベルと記録をすべて削除します。元に戻せません。</p><div class="acts"><button class="btn" style="background:var(--oops)" data-delyes="${u.id}">削除する</button><button class="btn sub" data-cancel>やめる</button></div>`;
-    else body=`<div class="acts">${isCur?'<span class="pill">選択中</span>':''}<button class="btn" data-pick="${u.id}">${isCur?'このまま始める':'この利用者で始める'}</button><button class="ghost" data-ren="${u.id}">名前を変更</button>${users.length>1?`<button class="ghost" data-del="${u.id}">削除</button>`:''}</div>`;
+    else if(uDel===u.id)body=`<p>${esc(u.name)} のレベルと記録をすべて削除します。元に戻せません。</p><div class="acts"><button class="btn" type="button" style="background:var(--oops)" data-delyes="${u.id}">削除する</button><button class="btn sub" type="button" data-cancel>やめる</button></div>`;
+    else body=`<div class="acts">${isCur?'<span class="pill">選択中</span>':''}<button class="btn" type="button" data-pick="${u.id}">${isCur?'このまま始める':'この利用者で始める'}</button><button class="ghost" type="button" data-ren="${u.id}">名前を変更</button>${users.length>1?`<button class="ghost" type="button" data-del="${u.id}">削除</button>`:''}</div>`;
     return `<div class="ucard${isCur?' cur':''}"><h3>${esc(u.name)}</h3><p class="note">${userMeta(u.id)}</p>${body}</div>`;
   }).join('');
 }
 $('#ulist').addEventListener('click',e=>{
-  const b=e.target.closest('button');if(!b||b.type==='submit')return;
+  const b=e.target.closest('button');if(!b)return;
   if(b.dataset.pick){loadUser(b.dataset.pick);renderHome();show('home')}
   else if(b.dataset.ren){uEdit=b.dataset.ren;uDel=null;renderUsers();const i=$('#ren-'+uEdit);if(i){i.focus();i.select()}}
   else if(b.dataset.del){uDel=b.dataset.del;uEdit=null;renderUsers()}
@@ -1523,7 +1542,7 @@ function renderRecords(){
   $('#resetBox').hidden=true;$('#csvBox').hidden=true;
 }
 function csv(){const rows=['利用者,日時,セッション分,ラウンド,課題,開始レベル,終了レベル,最高到達,正答(ヒット)数,試行(標的)数,誤反応'],nm=curName().replace(/[,\n]/g,' ');
-  history.forEach(h=>h.rounds.forEach((r,i)=>rows.push([nm,new Date(h.t).toLocaleString('ja-JP'),h.min,i+1,KEYS[r.k][0],r.s,r.e,r.g==='sushi'?'':r.b,r.c,r.n,r.fa??''].join(','))));return rows.join('\n')}
+  history.forEach(h=>h.rounds.forEach((r,i)=>rows.push([nm,new Date(h.t).toLocaleString('ja-JP'),h.min,i+1,KEYS[r.k][0],r.s,r.e,r.g==='sushi'?'':r.b,r.c,r.n,r.fa!=null?r.fa:''].join(','))));return rows.join('\n')}
 $('#copyCsv').onclick=()=>{const t=csv(),b=$('#copyCsv'),fb=()=>{$('#csvBox').hidden=false;const ta=$('#csvText');ta.value=t;ta.focus();ta.select()};
   try{navigator.clipboard.writeText(t).then(()=>{b.textContent='コピーしました';setTimeout(()=>b.textContent='CSVをコピー',1800)},fb)}catch(e){fb()}};
 $('#resetAsk').onclick=()=>{$('#resetBox').hidden=false};
