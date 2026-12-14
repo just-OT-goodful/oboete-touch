@@ -475,7 +475,8 @@ html{-webkit-text-size-adjust:100%;touch-action:manipulation}
       <button class="tog" id="tRev">逆順（上級）</button>
       <span class="note">スーパー・星空・電話メモ・カレー・ロッカーを、覚えた順の逆で答えます</span></div>
     <div class="row"><span class="label">音</span>
-      <button class="tog" id="tSound">効果音</button><button class="tog" id="tBgm">BGM</button><button class="tog" id="tVoice">読み上げ</button></div>
+      <button class="tog" id="tSound">効果音</button><button class="tog" id="tBgm">BGM</button><button class="tog" id="tVoice">読み上げ</button>
+      <span class="note" id="voiceNote" hidden>この端末には日本語の読み上げ音声がないため、読み上げる内容は文字で表示します</span></div>
     <div class="row"><span class="label">提示の速さ</span>
       <button class="tog" data-speed="slow">ゆっくり</button><button class="tog" data-speed="normal">標準</button><button class="tog" data-speed="fast">速い</button></div>
   </div>
@@ -483,7 +484,7 @@ html{-webkit-text-size-adjust:100%;touch-action:manipulation}
     <button class="btn sub" id="toRecords">記録</button>
     <button class="btn sub" id="toAbout">指導者向けの解説</button>
   </div>
-  <p class="ver">バージョン 1.7（2026年12月13日）</p>
+  <p class="ver">バージョン 1.8（2026年12月15日）</p>
 </section>
 
 <!-- ================= PLAY ================= -->
@@ -746,8 +747,11 @@ let actx=null,quiet=false;
 function ac(){try{if(!actx){const C=window.AudioContext||window.webkitAudioContext;if(C)actx=new C()}if(actx&&actx.state==='suspended')actx.resume()}catch(e){}return actx}
 /* Safari（特にiPhone/iPad）は、ユーザーの操作（タップ）の直後でなければ音を再生できない。
    どのボタンでも最初の一回に鳴らして「ロック解除」しておく。 */
-let audioUnlocked=false,jaVoice=null;
-function pickJaVoice(){try{const vs=speechSynthesis.getVoices();jaVoice=vs.find(v=>v.lang==='ja-JP')||vs.find(v=>v.lang&&v.lang.toLowerCase().startsWith('ja'))||null}catch(e){}}
+let audioUnlocked=false,jaVoice=null,noJaVoice=false;
+/* 音声の一覧が届いていて日本語が無い端末では、読み上げても聞き取れない（電話メモが解けなくなる）ため、文字表示に切り替える。
+   一覧が空のうちは読み込み前の可能性があるので、読み上げ可として扱う */
+function pickJaVoice(){try{const vs=speechSynthesis.getVoices();jaVoice=vs.find(v=>v.lang==='ja-JP')||vs.find(v=>v.lang&&v.lang.toLowerCase().replace('_','-').startsWith('ja'))||null;noJaVoice=vs.length>0&&!jaVoice;updVoiceNote()}catch(e){}}
+function updVoiceNote(){const n=document.getElementById('voiceNote');if(n)n.hidden=!(settings.voice&&noJaVoice)}
 if('speechSynthesis' in window){pickJaVoice();try{speechSynthesis.onvoiceschanged=pickJaVoice}catch(e){}}
 function unlockAudio(){
   ac();
@@ -789,7 +793,7 @@ const bgm={timer:null,step:0,
     this.timer=setInterval(()=>{if(!settings.bgm||quiet||paused)return;const c=prog[(this.step>>3)%4],i=this.step%8;
       osc(c[pat[i]]*2,.45,0,'sine',.028);if(i===0)osc(c[0]/2,1.8,0,'triangle',.032);if(i===4)osc(c[2],1,0,'sine',.014);this.step++},340)},
   stop(){clearInterval(this.timer);this.timer=null}};
-const canVoice=()=>settings.voice&&('speechSynthesis' in window);
+const canVoice=()=>settings.voice&&('speechSynthesis' in window)&&!noJaVoice;
 let curUtt=null; // Safariは変数で参照し続けないと途中で発話が消える不具合があるため保持する
 function say(t,rate=.95){
   if(!canVoice())return false;
@@ -832,7 +836,7 @@ try{new MutationObserver(()=>{clearTimeout(fitT);fitT=setTimeout(fitPlay,30)}).o
 function shuffle(a){for(let i=a.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]}return a}
 const range=n=>[...Array(n).keys()];
 const rnd=(a,b)=>a+(Math.random()*(b-a+1)|0);
-async function keepAwake(){try{if('wakeLock' in navigator)wake=await navigator.wakeLock.request('screen')}catch(e){}}
+async function keepAwake(){try{if(wake&&!wake.released)return;if('wakeLock' in navigator)wake=await navigator.wakeLock.request('screen')}catch(e){}}
 function releaseAwake(){try{wake&&wake.release()}catch(e){}wake=null}
 function collect(need){return new Promise(r=>collector={need,arr:[],r})}
 function pushTap(v){if(!collector)return -1;collector.arr.push(v);const n=collector.arr.length;if(n>=collector.need){const c=collector;collector=null;setTimeout(()=>c.r(c.arr),420)}return n}
@@ -941,10 +945,18 @@ async function roundStars(my){
 }
 
 /* ---------- Round: 回転寿司 (n-back) ---------- */
+/* n-backの系列。当たりが少なすぎると偶然でレベルが上がる（0個だと「0／0 正解」で昇格）ため、最低3つ入るまで作り直す */
+function nbackSeq(n,len,kinds){
+  let seq,tgt;
+  do{
+    seq=[];
+    for(let i=0;i<len;i++){if(i>=n&&Math.random()<.33)seq.push(seq[i-n]);else{let s;do{s=Math.random()*kinds|0}while(i>=n&&s===seq[i-n]);seq.push(s)}}
+    tgt=seq.map((s,i)=>i>=n&&s===seq[i-n]);
+  }while(tgt.filter(Boolean).length<3);
+  return {seq,tgt,nT:tgt.filter(Boolean).length};
+}
 async function roundSushi(my){
-  const n=levels.sushi,len=12+n,seq=[];
-  for(let i=0;i<len;i++){if(i>=n&&Math.random()<.33)seq.push(seq[i-n]);else{let s;do{s=Math.random()*6|0}while(i>=n&&s===seq[i-n]);seq.push(s)}}
-  const tgt=seq.map((s,i)=>i>=n&&s===seq[i-n]),nT=tgt.filter(Boolean).length;
+  const n=levels.sushi,len=12+n,{seq,tgt,nT}=nbackSeq(n,len,6);
   scene('sushi',`<div class="belt"><div class="lane move"></div><div class="plate" id="plate"></div><div class="took">取った皿 <b id="took">0</b></div></div>
     <p class="hint">${n}皿前と同じ寿司なら「取る」</p><button class="btn take" id="take">取る</button>`);
   const st={i:-1,resp:false,hits:0,fa:0,cr:0},take=$('#take');
@@ -982,7 +994,7 @@ async function roundPhone(my){
     const n=g.level,seq=range(n).map(()=>rnd(0,9)),voice=canVoice();
     keys.classList.add('off');keys.innerHTML=[1,2,3,4,5,6,7,8,9].map(d=>`<button>${d}</button>`).join('')+'<button class="del">消す</button><button>0</button><button class="ok">確定</button>';
     num.innerHTML='';stat.textContent='着信中';wave.hidden=false;wave.classList.remove('on');
-    msg(`${n}桁の番号です。聞いて覚えてください`);SFX.ring();
+    msg(`${n}桁の番号です。${voice?'聞いて':'見て'}覚えてください`);SFX.ring();
     await wait(1400);if(my!==session)return;
     stat.textContent=voice?'番号を読み上げます':'番号を表示します';quiet=true;
     let k=0;
@@ -992,8 +1004,8 @@ async function roundPhone(my){
       else{for(const d of part){num.textContent=d;await wait(850);num.textContent='';await wait(200);if(my!==session)return}}
       if(my!==session)return;k+=c;await wait(500);if(my!==session)return;
     }
-    quiet=false;wave.hidden=true;stat.textContent=dir==='f'?'聞いた順に入力':'逆の順に入力';
-    msg(dir==='f'?'聞いた番号を入力してください':'番号を逆の順に入力してください');
+    quiet=false;wave.hidden=true;const hv=voice?'聞いた':'見た';stat.textContent=dir==='f'?hv+'順に入力':'逆の順に入力';
+    msg(dir==='f'?hv+'番号を入力してください':'番号を逆の順に入力してください');
     const ans=await keypad(keys,n,v=>num.innerHTML=fmtNum(v,n),true);if(my!==session)return;
     const target=dir==='f'?seq:[...seq].reverse(),ok=ans.join('')===target.join('');
     if(!ok){stat.textContent='正しい番号';num.textContent=fmtNum(target,n).replace(/<[^>]+>/g,'');await raw(1900);if(my!==session)return}
@@ -1134,9 +1146,7 @@ async function roundCards(my){
 
 /* ---------- 駅のホーム (auditory-verbal n-back) ---------- */
 async function roundTrain(my){
-  const n=levels.train,len=12+n,seq=[];
-  for(let i=0;i<len;i++){if(i>=n&&Math.random()<.33)seq.push(seq[i-n]);else{let s;do{s=Math.random()*DESTS.length|0}while(i>=n&&s===seq[i-n]);seq.push(s)}}
-  const tgt=seq.map((s,i)=>i>=n&&s===seq[i-n]),nT=tgt.filter(Boolean).length;
+  const n=levels.train,len=12+n,{seq,tgt,nT}=nbackSeq(n,len,DESTS.length);
   scene('station',`<div class="board"><span class="bl">まもなく到着</span><div class="bd" id="bd">　</div></div>
     <div class="rail"><div class="trainbox" id="trn"></div></div>
     <p class="hint2">${n}本前と同じ行き先なら「乗る」　<span class="took2">乗れた電車 <b id="took">0</b></span></p>
@@ -1338,7 +1348,7 @@ const RULE={
   shop:()=>`頼まれた買い物メモを${settings.reverse?'<b>逆の順番</b>':'順番どおり'}に、棚から選びます。`,
   sushi:()=>`流れてくる寿司が<b>${levels.sushi}皿前</b>と同じなら「取る」を押します。`,
   stars:()=>`光って鳴った星を${settings.reverse?'<b>逆の順番</b>':'同じ順番'}でタッチします。`,
-  phone:()=>`電話で伝えられた番号を聞いて、${settings.reverse?'<b>逆の順番</b>で':''}入力します。区切りごとに覚えるのがコツです。`,
+  phone:()=>`電話で伝えられた番号を${canVoice()?'聞いて':'見て'}、${settings.reverse?'<b>逆の順番</b>で':''}入力します。区切りごとに覚えるのがコツです。`,
   bus:()=>'停留所ごとの乗り降りを頭の中で計算し、最後に乗っている人数を答えます。',
   med:()=>'処方の説明を聞いて、どの薬をいつ飲むかを覚え、ピルケースに仕分けます。順番は自由です。',
   cards:()=>'はじめに全部のカードが表に出ます。場所を覚えて、同じ絵のカードを2枚ずつめくります。',
@@ -1406,10 +1416,11 @@ function finish(){
   $('#again').textContent=S.solo?'この課題をもう一度':'もう一度';
   $('#rNote').textContent=`${S.rounds.length}ラウンド・約${Math.max(1,Math.round(rec.min))}分。次回は現在のレベルから再開します。`;
   show('result');SFX.fanfare();
-  let v=0;const target=S.pts,inc=Math.max(1,Math.ceil(target/40));const iv=setInterval(()=>{v=Math.min(target,v+inc);$('#rPts').textContent=v;if(v>=target)clearInterval(iv)},30);
+  clearInterval(countIv);let v=0;const target=S.pts,inc=Math.max(1,Math.ceil(target/40));countIv=setInterval(()=>{v=Math.min(target,v+inc);$('#rPts').textContent=v;if(v>=target)clearInterval(countIv)},30);
 }
+let countIv=null;
 function pause(){if(paused||!S)return;paused=true;pauseAt=Date.now();$('#pauseOv').hidden=false;try{speechSynthesis.cancel()}catch(e){}tickClock()}
-function resume(){if(!paused)return;unlockAudio();S.endAt+=Date.now()-pauseAt;paused=false;$('#pauseOv').hidden=true;tickClock()}
+function resume(){if(!paused)return;unlockAudio();keepAwake();S.endAt+=Date.now()-pauseAt;paused=false;$('#pauseOv').hidden=true;tickClock()}
 $('#pauseBtn').onclick=pause;$('#resumeBtn').onclick=resume;$('#endBtn').onclick=()=>finish();
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&!$('#play').hidden)pause()});
 
@@ -1421,7 +1432,7 @@ function renderHome(){
   $$('#minSeg button').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.min===settings.minutes));
   $$('[data-game]').forEach(b=>b.setAttribute('aria-pressed',!!settings.games[b.dataset.game]));
   $('#tRev').setAttribute('aria-pressed',settings.reverse);
-  $('#tSound').setAttribute('aria-pressed',settings.sound);$('#tBgm').setAttribute('aria-pressed',settings.bgm);$('#tVoice').setAttribute('aria-pressed',settings.voice);
+  $('#tSound').setAttribute('aria-pressed',settings.sound);$('#tBgm').setAttribute('aria-pressed',settings.bgm);$('#tVoice').setAttribute('aria-pressed',settings.voice);updVoiceNote();
   $$('[data-speed]').forEach(b=>b.setAttribute('aria-pressed',settings.speed===b.dataset.speed));
   const best=history.reduce((m,h)=>Math.max(m,h.pts||0),0),today=new Date().toDateString(),nToday=history.filter(h=>new Date(h.t).toDateString()===today).length;
   $('#bests').innerHTML=`<span>自己ベスト <b>${best}</b> pt</span><span>本日 <b>${nToday}</b> 回</span><span>選択中の課題 <b>${GAMES.filter(g=>settings.games[g]).length}</b> / ${GAMES.length}</span>`;
@@ -1542,7 +1553,7 @@ function renderRecords(){
   $('#resetBox').hidden=true;$('#csvBox').hidden=true;
 }
 function csv(){const rows=['利用者,日時,セッション分,ラウンド,課題,開始レベル,終了レベル,最高到達,正答(ヒット)数,試行(標的)数,誤反応'],nm=curName().replace(/[,\n]/g,' ');
-  history.forEach(h=>h.rounds.forEach((r,i)=>rows.push([nm,new Date(h.t).toLocaleString('ja-JP'),h.min,i+1,KEYS[r.k][0],r.s,r.e,r.g==='sushi'?'':r.b,r.c,r.n,r.fa!=null?r.fa:''].join(','))));return rows.join('\n')}
+  history.forEach(h=>h.rounds.forEach((r,i)=>rows.push([nm,new Date(h.t).toLocaleString('ja-JP'),h.min,i+1,(KEYS[r.k]||[TITLE[r.g]||r.k||''])[0],r.s,r.e,r.g==='sushi'?'':r.b,r.c,r.n,r.fa!=null?r.fa:''].join(','))));return rows.join('\n')}
 $('#copyCsv').onclick=()=>{const t=csv(),b=$('#copyCsv'),fb=()=>{$('#csvBox').hidden=false;const ta=$('#csvText');ta.value=t;ta.focus();ta.select()};
   try{navigator.clipboard.writeText(t).then(()=>{b.textContent='コピーしました';setTimeout(()=>b.textContent='CSVをコピー',1800)},fb)}catch(e){fb()}};
 $('#resetAsk').onclick=()=>{$('#resetBox').hidden=false};
